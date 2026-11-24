@@ -93,3 +93,94 @@ sub _unescape {
 }
 
 1;
+__END__
+
+=encoding utf-8
+
+=head1 NAME
+
+Pono::Request - The request in a Pono handler
+
+=head1 SYNOPSIS
+
+    $app->post('/posts/:id' => sub {
+        my ($c) = @_;
+        my $id    = $c->req->param('id');
+        my $page  = $c->req->query('page');
+        my $type  = $c->req->header('Content-Type');
+        my $data  = $c->req->json;
+        ...
+    });
+
+=head1 METHODS
+
+=head2 param
+
+    my $id  = $c->req->param('id');
+    my $all = $c->req->param;
+
+Returns a path parameter. Without a name, returns all of them as a hash
+reference. The part matched by C<*> has the name C<*>.
+
+=head2 query
+
+    my $q   = $c->req->query('q');
+    my $all = $c->req->query;
+
+Returns a query string parameter. Without a name, returns all of them as a hash
+reference. Values are decoded as UTF-8.
+
+=head2 header
+
+    my $agent = $c->req->header('User-Agent');
+
+Returns a request header. The name is case insensitive.
+
+=head2 method
+
+Returns the HTTP method.
+
+=head2 path
+
+Returns the request path.
+
+=head2 url
+
+Returns the full URL of the request.
+
+=head2 body
+
+Returns the request body as bytes.
+
+=head2 text
+
+Returns the request body as a string, decoded as UTF-8.
+
+=head2 json
+
+Returns the request body parsed as JSON. Dies if the body is not valid JSON.
+
+=head2 parse_body
+
+    my $form = $c->req->parse_body;
+    my $name = $form->{name};
+
+Returns the fields of an C<application/x-www-form-urlencoded> body as a hash
+reference.
+
+=head2 env
+
+Returns the PSGI environment.
+
+=head1 SEE ALSO
+
+L<Pono>
+
+=head1 LICENSE
+
+Copyright (C) Yusuke Wada.
+
+This library is free software; you can redistribute it and/or modify it under
+the terms of the MIT License. See the F<LICENSE> file in this distribution.
+
+=cut

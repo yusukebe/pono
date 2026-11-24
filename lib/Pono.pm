@@ -199,6 +199,7 @@ Pono - Hono-like web framework for Perl, built on PSGI and Router::Boom
 
 =head1 SYNOPSIS
 
+    # app.psgi
     use Pono;
 
     my $app = Pono->new;
@@ -215,8 +216,182 @@ Pono - Hono-like web framework for Perl, built on PSGI and Router::Boom
 
     $app->fire;
 
+Run it with any PSGI server:
+
+    plackup app.psgi
+
+With signatures (Perl 5.36 or later), handlers read like the ones in Hono:
+
+    use v5.36;
+    use Pono;
+
+    my $app = Pono->new;
+    $app->get('/' => sub ($c) { $c->text('Hello Pono!') });
+    $app->fire;
+
+=head1 DESCRIPTION
+
+Pono is a small web framework with the API of L<Hono|https://hono.dev>, written
+for PSGI. Routes are matched by L<Router::Boom>, which compiles all of them into
+a single regular expression. The same idea is behind Hono's RegExpRouter.
+
+Pono has no dependencies other than L<Router::Boom> and L<JSON::PP>, and is
+pure Perl.
+
+This is an experimental release. The API may change.
+
+=head1 ROUTING
+
+=head2 get, post, put, delete, patch, options, head
+
+    $app->get($path => $handler);
+    $app->post($path => $middleware, $handler);
+
+Adds a route for the HTTP method. C<$path> can contain named parameters
+(C</users/:id>) and a wildcard (C</files/*>). Their values are read with
+C<< $c->req->param('id') >> and C<< $c->req->param('*') >>.
+
+A request with the C<HEAD> method uses the C<GET> route when there is no
+C<HEAD> route, and the body is dropped.
+
+All routing methods return C<$app>, so they can be chained.
+
+=head2 all
+
+    $app->all($path => $handler);
+
+Adds a route that matches every HTTP method.
+
+=head2 on
+
+    $app->on($method, $path => $handler);
+
+Adds a route for an HTTP method given as a string.
+
+=head2 route
+
+    my $api = Pono->new;
+    $api->get('/users' => sub { ... });
+
+    $app->route('/api', $api);    # GET /api/users
+
+Mounts the routes and middleware of another Pono application under a prefix.
+
+=head1 HANDLERS
+
+A handler receives a L<Pono::Context> object, C<$c>, and returns a response made
+with one of its methods:
+
+    $app->get('/' => sub {
+        my ($c) = @_;
+        return $c->text('Hello');
+    });
+
+A handler can also return a PSGI response (an array reference) directly.
+
+A route can have more than one handler. The last one is called with C<$c> only.
+The ones before it are called with C<($c, $next)>, like middleware.
+
+=head1 MIDDLEWARE
+
+=head2 use
+
+    $app->use(sub {
+        my ($c, $next) = @_;
+        my $start = time;
+        $next->();
+        $c->res->[1] = [ @{ $c->res->[1] }, 'X-Time' => time - $start ];
+    });
+
+    $app->use('/api/*' => sub {
+        my ($c, $next) = @_;
+        return $c->text('Unauthorized', 401) unless $c->req->header('Authorization');
+        $next->();
+    });
+
+Adds middleware, for every path or for the paths that match. Middleware runs in
+the order it was added, around the route handler. Call C<< $next->() >> to run
+the rest. Code after C<< $next->() >> runs on the way back, and can read or
+replace the response with C<< $c->res >>.
+
+When middleware returns a response without calling C<$next>, the route handler
+does not run.
+
+=head1 ERROR HANDLING
+
+=head2 not_found
+
+    $app->not_found(sub {
+        my ($c) = @_;
+        $c->text('Nothing here', 404);
+    });
+
+Sets the handler for requests that match no route. The default returns
+C<404 Not Found> as plain text.
+
+=head2 on_error
+
+    $app->on_error(sub {
+        my ($error, $c) = @_;
+        $c->json({ error => "$error" }, 500);
+    });
+
+Sets the handler for exceptions thrown by handlers and middleware. The default
+passes the error to C<warn> and returns C<500 Internal Server Error>.
+
+=head1 RUNNING
+
+=head2 fire
+
+    $app->fire;
+
+Returns the PSGI application. Put it at the end of C<app.psgi>. The name comes
+from Hono.
+
+=head2 to_app
+
+An alias of C<fire>, for those who expect the usual PSGI name.
+
+=head2 fetch
+
+    my $res = $app->fetch($env);
+
+Takes a PSGI environment and returns a PSGI response.
+
+=head1 TESTING
+
+=head2 request
+
+    my $res = $app->request('/hello/yapc?q=tokyo');
+    is $res->status, 200;
+    is_deeply $res->json, { hello => 'yapc' };
+
+    $res = $app->request('/posts',
+        method  => 'POST',
+        headers => { 'Content-Type' => 'application/json' },
+        body    => '{"title":"Hello"}',
+    );
+
+Sends a request to the application without a server and returns a
+L<Pono::TestResponse>.
+
+=head1 SEE ALSO
+
+L<Pono::Context>, L<Pono::Request>, L<Pono::TestResponse>
+
+L<Router::Boom>, L<PSGI>, L<Plack>
+
+L<Hono|https://hono.dev>
+
 =head1 LICENSE
 
-MIT
+Copyright (C) Yusuke Wada.
+
+This library is free software; you can redistribute it and/or modify it under
+the terms of the MIT License. See the F<LICENSE> file in this distribution.
+
+=head1 AUTHOR
+
+Yusuke Wada
 
 =cut

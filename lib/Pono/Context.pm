@@ -79,3 +79,102 @@ sub not_found {
 sub _list { ref $_[0] eq 'HASH' ? %{ $_[0] } : @{ $_[0] || [] } }
 
 1;
+__END__
+
+=encoding utf-8
+
+=head1 NAME
+
+Pono::Context - The object passed to Pono handlers
+
+=head1 SYNOPSIS
+
+    $app->get('/hello/:name' => sub {
+        my ($c) = @_;
+        my $name = $c->req->param('name');
+        $c->header('X-Powered-By' => 'Pono');
+        return $c->json({ hello => $name });
+    });
+
+=head1 DESCRIPTION
+
+A context is created for each request and passed to handlers and middleware as
+C<$c>. It holds the request and builds the response.
+
+=head1 METHODS
+
+=head2 req
+
+Returns the L<Pono::Request> for this request.
+
+=head2 env
+
+Returns the PSGI environment.
+
+=head2 text, html, json
+
+    $c->text('Hello');
+    $c->html('<h1>Hello</h1>');
+    $c->json({ hello => 'world' });
+    $c->text('Created', 201, { 'X-Id' => 42 });
+
+Build a response with the matching C<Content-Type>. The status and extra headers
+(a hash or array reference) are optional. Strings are encoded as UTF-8.
+
+=head2 body
+
+    $c->body($bytes, 200, { 'Content-Type' => 'image/png' });
+
+Builds a response without a C<Content-Type>.
+
+=head2 redirect
+
+    $c->redirect('/login');
+    $c->redirect('/new', 301);
+
+Builds a redirect. The status defaults to 302.
+
+=head2 not_found
+
+Builds a C<404 Not Found> response.
+
+=head2 header
+
+    $c->header('Cache-Control' => 'no-store');
+
+Adds a header to the response that is built later. Returns C<$c>.
+
+=head2 status
+
+    $c->status(201);
+
+Sets the default status for the response that is built later. Returns C<$c>.
+
+=head2 set, get
+
+    $c->set(user => $user);
+    my $user = $c->get('user');
+
+Keep a value for the length of the request, to pass it from middleware to
+handlers.
+
+=head2 res
+
+    my $res = $c->res;
+    $c->res([ 200, [], ['replaced'] ]);
+
+Reads or replaces the response built so far, as a PSGI response. Useful in
+middleware after C<< $next->() >>.
+
+=head1 SEE ALSO
+
+L<Pono>
+
+=head1 LICENSE
+
+Copyright (C) Yusuke Wada.
+
+This library is free software; you can redistribute it and/or modify it under
+the terms of the MIT License. See the F<LICENSE> file in this distribution.
+
+=cut

@@ -1,2 +1,11 @@
 local/
 .DS_Store
+# 配布物を作るときの生成物（perl Makefile.PL && make dist）
+/Makefile
+/Makefile.old
+/MYMETA.*
+/MANIFEST
+/MANIFEST.bak
+/blib/
+/pm_to_blib
+/Pono-*

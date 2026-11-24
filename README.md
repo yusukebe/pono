@@ -21,6 +21,12 @@ $app->fire;
 
 Experimental.
 
+## Install
+
+```sh
+cpanm Pono
+```
+
 ## API
 
 - Routing: `get` `post` `put` `delete` `patch` `options` `all` `on`. Paths take `:name` and `*`
@@ -41,3 +47,7 @@ cpanm -L local --installdeps .
 prove -Ilib -Ilocal/lib/perl5 t/
 plackup -Ilib -Ilocal/lib/perl5 eg/app.psgi
 ```
+
+## License
+
+MIT
