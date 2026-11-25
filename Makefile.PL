@@ -8,7 +8,7 @@ WriteMakefile(
     ABSTRACT_FROM    => 'lib/Pono.pm',
     AUTHOR           => 'Yusuke Wada',
     LICENSE          => 'mit',
-    MIN_PERL_VERSION => '5.010',
+    MIN_PERL_VERSION => '5.036',
     PREREQ_PM        => {
         'Router::Boom' => 0,
         'JSON::PP'     => 0,

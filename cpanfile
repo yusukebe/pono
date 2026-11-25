@@ -1,4 +1,4 @@
-requires 'perl', '5.010';
+requires 'perl', '5.036';
 requires 'Router::Boom';
 requires 'JSON::PP';
 
