@@ -16,7 +16,7 @@ sub new {
     return bless {
         routes     => [],       # { method, path, handlers }
         middleware => [],       # { path, handler }
-        routers    => undef,    # メソッドごとの Router::Boom（ルートを足したら作り直す）
+        routers    => undef,    # a Router::Boom per method (rebuilt when a route is added)
         not_found  => sub { $_[0]->text('404 Not Found', 404) },
         on_error   => sub {
             my ($error, $c) = @_;
@@ -26,7 +26,7 @@ sub new {
     }, $class;
 }
 
-# $app->get('/path' => sub { my ($c) = @_; ... }) の形のメソッドを用意する
+# Define $app->get('/path' => sub { my ($c) = @_; ... }) and its siblings
 for my $method (@METHODS) {
     no strict 'refs';
     *{ lc $method } = sub {
@@ -47,7 +47,7 @@ sub on {
     return $self;
 }
 
-# $app->use(sub { my ($c, $next) = @_; ... }) または $app->use('/api/*' => sub { ... })
+# $app->use(sub { my ($c, $next) = @_; ... }) or $app->use('/api/*' => sub { ... })
 sub use {
     my ($self, @args) = @_;
     my $path = ref $args[0] ? '*' : shift @args;
@@ -55,7 +55,7 @@ sub use {
     return $self;
 }
 
-# 別のPonoアプリを、指定したパスの下にまとめて取り込む
+# Mount another Pono application under a prefix
 sub route {
     my ($self, $prefix, $app) = @_;
     $prefix =~ s{/+\z}{};
@@ -82,13 +82,14 @@ sub on_error {
     return $self;
 }
 
-# ミドルウェアのパス指定（'*' や '/api/*'）に当たるか調べる関数を作る。照合には Router::Boom を使う
+# Build a function that tells whether a path matches a middleware pattern
+# ('*' or '/api/*'). Router::Boom does the matching
 sub _matcher {
     my ($path) = @_;
     return sub { 1 } if $path eq '*' || $path eq '/*';
     my $router = Router::Boom->new;
     $router->add($path, 1);
-    # '/api/*' は '/api' 自身にも当たるようにする
+    # '/api/*' also covers '/api' itself
     (my $bare = $path) =~ s{/\*\z}{};
     $router->add($bare, 1) if $bare ne $path && length $bare;
     return sub { ($router->match($_[0]))[0] ? 1 : 0 };
@@ -107,7 +108,7 @@ sub _router_for {
     };
 }
 
-# PSGIの $env を受け取り、PSGIのレスポンスを返す（Hono の app.fetch に当たる）
+# Takes a PSGI environment and returns a PSGI response (app.fetch in Hono)
 sub fetch {
     my ($self, $env) = @_;
     my $method = uc($env->{REQUEST_METHOD} || 'GET');
@@ -115,10 +116,11 @@ sub fetch {
     $path = '/' unless defined $path && length $path;
 
     my ($route, $params) = $self->_router_for($method)->match($path);
-    # HEAD に専用のルートが無ければ GET のものを使う
+    # HEAD falls back to the GET route when it has no route of its own
     ($route, $params) = $self->_router_for('GET')->match($path) if !$route && $method eq 'HEAD';
 
-    # PATH_INFO はバイト列で届く。クエリと同じく、取り出した値は文字列（UTF-8として読んだもの）にして渡す
+    # PATH_INFO arrives as bytes. Hand the captured values over as characters
+    # (decoded as UTF-8), the same as query parameters
     my %params = %{ $params || {} };
     utf8::decode($_) for grep { defined } values %params;
 
@@ -128,7 +130,7 @@ sub fetch {
         not_found => $self->{not_found},
     );
 
-    # ミドルウェア → ルートのハンドラ の順に並べ、$next で次へ進む（玉ねぎ型）
+    # Middleware first, then the route handlers. $next moves on to the next one (the onion model)
     my @stack = map { $_->{handler} } grep { $_->{matcher}->($path) } @{ $self->{middleware} };
     push @stack, $route ? @{ $route->{handlers} } : $self->{not_found};
 
@@ -136,8 +138,9 @@ sub fetch {
     my $next;
     $next = sub {
         my $handler = $stack[ $index++ ] or return;
-        # 最後のハンドラには $c だけを渡す。シグネチャは引数の数に厳密なので、
-        # sub ($c) { ... } と書けるようにするため（途中のものは sub ($c, $next) { ... }）
+        # The last handler gets $c only. Signatures are strict about the number of
+        # arguments, and this lets it be written as sub ($c) { ... }. The ones before
+        # it are sub ($c, $next) { ... }
         my $result = $index == @stack ? $handler->($c) : $handler->($c, $next);
         $c->res($result) if _is_response($result);
         return;
@@ -156,29 +159,30 @@ sub fetch {
     return $res;
 }
 
-# ハンドラの戻り値がPSGIのレスポンス（[ステータス, [ヘッダ], [本文]]）かどうか。
-# 配列リファレンスというだけでは足りない: ミドルウェアの最後の文がたまたま配列を返すことがある
-# （$c->res->[1] = [...] など）。それをレスポンスと取り違えないようにする
+# Whether a value returned from a handler is a PSGI response ([status, [headers], [body]]).
+# Being an array reference is not enough: the last statement of a middleware may
+# happen to evaluate to one ($c->res->[1] = [...], for example), and that must not
+# be taken as the response
 sub _is_response {
     my ($value) = @_;
     return ref $value eq 'ARRAY' && @$value == 3 && defined $value->[0] && $value->[0] =~ /\A[1-9][0-9]{2}\z/ && ref $value->[1] eq 'ARRAY';
 }
 
-# PSGIアプリ（コードリファレンス）にする。app.psgi の最後にこれを置く。
-# 名前は Hono の fire() から。PSGIの世界で一般的な to_app という名前でも呼べる
+# Returns the PSGI application (a code reference). Goes at the end of app.psgi.
+# The name comes from fire() in Hono. to_app, the usual name in PSGI, works too
 sub fire {
     my ($self) = @_;
     return sub { $self->fetch($_[0]) };
 }
 *to_app = \&fire;
 
-# サーバーを立てずにリクエストを1つ送る（テスト用。Hono の app.request に当たる）
+# Sends one request without a server, for tests (app.request in Hono)
 #   $app->request('/hello')
 #   $app->request('/posts', method => 'POST', headers => { ... }, body => '...')
 sub request {
     my ($self, $url, %opt) = @_;
     my ($path, $query) = split /\?/, $url, 2;
-    # 本物のサーバーと同じ形にそろえる: パスの %XX は戻し、本文はバイト列にする
+    # Shape the input the way a real server does: unescape %XX in the path, and make the body bytes
     utf8::encode($path) if utf8::is_utf8($path);
     $path =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
     my $body = defined $opt{body} ? $opt{body} : '';

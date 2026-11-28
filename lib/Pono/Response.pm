@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use JSON::PP ();
 
-# $app->request(...) の戻り値。PSGIのレスポンスを読みやすくするだけ
+# What $app->request(...) returns. It only makes a PSGI response easier to read
 sub new {
     my ($class, $res) = @_;
     return bless { res => $res }, $class;

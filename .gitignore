@@ -1,6 +1,6 @@
 local/
 .DS_Store
-# 配布物を作るときの生成物（perl Makefile.PL && make dist）
+# Generated while building the distribution (perl Makefile.PL && make dist)
 /Makefile
 /Makefile.old
 /MYMETA.*
