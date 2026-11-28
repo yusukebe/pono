@@ -14,9 +14,9 @@ my @METHODS = qw(GET POST PUT DELETE PATCH OPTIONS HEAD);
 sub new {
     my ($class) = @_;
     return bless {
-        routes     => [],       # { method, path, handlers }
-        middleware => [],       # { path, handler }
-        routers    => undef,    # a Router::Boom per method (rebuilt when a route is added)
+        routes     => [],
+        middleware => [],
+        routers    => undef,    # a Router::Boom per method, rebuilt when a route is added
         not_found  => sub { $_[0]->text('404 Not Found', 404) },
         on_error   => sub {
             my ($error, $c) = @_;
@@ -26,7 +26,6 @@ sub new {
     }, $class;
 }
 
-# Define $app->get('/path' => sub { my ($c) = @_; ... }) and its siblings
 for my $method (@METHODS) {
     no strict 'refs';
     *{ lc $method } = sub {
@@ -47,7 +46,6 @@ sub on {
     return $self;
 }
 
-# $app->use(sub { my ($c, $next) = @_; ... }) or $app->use('/api/*' => sub { ... })
 sub use {
     my ($self, @args) = @_;
     my $path = ref $args[0] ? '*' : shift @args;
@@ -55,7 +53,6 @@ sub use {
     return $self;
 }
 
-# Mount another Pono application under a prefix
 sub route {
     my ($self, $prefix, $app) = @_;
     $prefix =~ s{/+\z}{};
@@ -82,8 +79,6 @@ sub on_error {
     return $self;
 }
 
-# Build a function that tells whether a path matches a middleware pattern
-# ('*' or '/api/*'). Router::Boom does the matching
 sub _matcher {
     my ($path) = @_;
     return sub { 1 } if $path eq '*' || $path eq '/*';
@@ -108,7 +103,6 @@ sub _router_for {
     };
 }
 
-# Takes a PSGI environment and returns a PSGI response (app.fetch in Hono)
 sub fetch {
     my ($self, $env) = @_;
     my $method = uc($env->{REQUEST_METHOD} || 'GET');
@@ -116,11 +110,10 @@ sub fetch {
     $path = '/' unless defined $path && length $path;
 
     my ($route, $params) = $self->_router_for($method)->match($path);
-    # HEAD falls back to the GET route when it has no route of its own
+    # HEAD falls back to the GET route
     ($route, $params) = $self->_router_for('GET')->match($path) if !$route && $method eq 'HEAD';
 
-    # PATH_INFO arrives as bytes. Hand the captured values over as characters
-    # (decoded as UTF-8), the same as query parameters
+    # PATH_INFO is bytes. Decode the captured values, like query parameters
     my %params = %{ $params || {} };
     utf8::decode($_) for grep { defined } values %params;
 
@@ -130,7 +123,6 @@ sub fetch {
         not_found => $self->{not_found},
     );
 
-    # Middleware first, then the route handlers. $next moves on to the next one (the onion model)
     my @stack = map { $_->{handler} } grep { $_->{matcher}->($path) } @{ $self->{middleware} };
     push @stack, $route ? @{ $route->{handlers} } : $self->{not_found};
 
@@ -138,9 +130,7 @@ sub fetch {
     my $next;
     $next = sub {
         my $handler = $stack[ $index++ ] or return;
-        # The last handler gets $c only. Signatures are strict about the number of
-        # arguments, and this lets it be written as sub ($c) { ... }. The ones before
-        # it are sub ($c, $next) { ... }
+        # The last handler gets $c only, so that it can be written as sub ($c) { ... }
         my $result = $index == @stack ? $handler->($c) : $handler->($c, $next);
         $c->res($result) if _is_response($result);
         return;
@@ -159,30 +149,23 @@ sub fetch {
     return $res;
 }
 
-# Whether a value returned from a handler is a PSGI response ([status, [headers], [body]]).
-# Being an array reference is not enough: the last statement of a middleware may
-# happen to evaluate to one ($c->res->[1] = [...], for example), and that must not
-# be taken as the response
+# Being an array reference is not enough: the last statement of a middleware
+# may happen to evaluate to one
 sub _is_response {
     my ($value) = @_;
     return ref $value eq 'ARRAY' && @$value == 3 && defined $value->[0] && $value->[0] =~ /\A[1-9][0-9]{2}\z/ && ref $value->[1] eq 'ARRAY';
 }
 
-# Returns the PSGI application (a code reference). Goes at the end of app.psgi.
-# The name comes from fire() in Hono. to_app, the usual name in PSGI, works too
 sub fire {
     my ($self) = @_;
     return sub { $self->fetch($_[0]) };
 }
 *to_app = \&fire;
 
-# Sends one request without a server, for tests (app.request in Hono)
-#   $app->request('/hello')
-#   $app->request('/posts', method => 'POST', headers => { ... }, body => '...')
 sub request {
     my ($self, $url, %opt) = @_;
     my ($path, $query) = split /\?/, $url, 2;
-    # Shape the input the way a real server does: unescape %XX in the path, and make the body bytes
+    # As a real server does: unescape the path, and make the body bytes
     utf8::encode($path) if utf8::is_utf8($path);
     $path =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
     my $body = defined $opt{body} ? $opt{body} : '';

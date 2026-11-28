@@ -13,15 +13,12 @@ sub new {
 sub req { $_[0]{req} }
 sub env { $_[0]{env} }
 
-# The response so far (a PSGI array). Middleware can read and replace it after $next->()
 sub res {
     my ($self, $res) = @_;
     $self->{res} = $res if @_ > 1;
     return $self->{res};
 }
 
-# A header for the response. Called before the response is built, it is kept for it.
-# Called after (in middleware, after $next->()), it is added to the built response too
 sub header {
     my ($self, $name, $value) = @_;
     push @{ $self->{headers} }, $name, $value;
@@ -35,11 +32,10 @@ sub status {
     return $self;
 }
 
-# Values kept for the length of the request
 sub set { $_[0]{vars}{ $_[1] } = $_[2]; $_[0] }
 sub get { $_[0]{vars}{ $_[1] } }
 
-# A PSGI body is bytes, so character strings (non-ASCII text under use utf8) are encoded as UTF-8
+# A PSGI body is bytes, so character strings are encoded as UTF-8
 sub _bytes {
     my ($body) = @_;
     $body = '' unless defined $body;
@@ -73,7 +69,6 @@ sub redirect {
     return $self->body('', $status || 302, ['Location' => $location]);
 }
 
-# Uses the handler set with $app->not_found when there is one
 sub not_found {
     my ($self) = @_;
     return $self->res($self->{not_found}->($self)) if $self->{not_found};
@@ -82,8 +77,7 @@ sub not_found {
 
 sub _list { ref $_[0] eq 'HASH' ? %{ $_[0] } : @{ $_[0] || [] } }
 
-# The Content-Type that text / html / json add. When one is already given, with
-# $c->header or in the arguments, that one is used and no second one is added
+# The default Content-Type, unless one is already given
 sub _type {
     my ($self, $type, $headers) = @_;
     my @given = (@{ $self->{headers} }, _list($headers));

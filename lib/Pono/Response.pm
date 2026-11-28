@@ -3,7 +3,6 @@ use strict;
 use warnings;
 use JSON::PP ();
 
-# What $app->request(...) returns. It only makes a PSGI response easier to read
 sub new {
     my ($class, $res) = @_;
     return bless { res => $res }, $class;

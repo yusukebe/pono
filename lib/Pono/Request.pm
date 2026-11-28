@@ -26,13 +26,11 @@ sub url {
     return "$scheme://$host" . ($env->{SCRIPT_NAME} || '') . ($env->{PATH_INFO} || '/') . $query;
 }
 
-# The :name parts of the path. Without a name, all of them as a hash reference
 sub param {
     my ($self, $name) = @_;
     return defined $name ? $self->{params}{$name} : { %{ $self->{params} } };
 }
 
-# The ?key=value part. Without a name, all of them as a hash reference
 sub query {
     my ($self, $name) = @_;
     $self->{query} ||= _parse_urlencoded($self->{env}{QUERY_STRING});
@@ -46,15 +44,13 @@ sub header {
     return $self->{env}{"HTTP_$key"};
 }
 
-# The body as it is (bytes)
 sub body {
     my ($self) = @_;
     return $self->{body} if defined $self->{body};
     my $input = $self->{env}{'psgi.input'};
     my $body = '';
     if ($input) {
-        # PSGI only promises read() on the input, not line reading.
-        # Read up to CONTENT_LENGTH when it is given, to the end otherwise
+        # PSGI only promises read() on the input, not line reading
         my $left = $self->{env}{CONTENT_LENGTH};
         $left = undef unless defined $left && $left =~ /\A[0-9]+\z/;
         while (!defined $left || $left > 0) {
@@ -79,7 +75,6 @@ sub json {
     return JSON::PP->new->utf8->decode($self->body);
 }
 
-# The fields of a form (application/x-www-form-urlencoded)
 sub parse_body {
     my ($self) = @_;
     return _parse_urlencoded($self->body);
