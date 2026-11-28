@@ -10,14 +10,20 @@ sub new {
 
 sub env    { $_[0]{env} }
 sub method { $_[0]{env}{REQUEST_METHOD} }
-sub path   { $_[0]{env}{PATH_INFO} }
+sub path   { my $path = $_[0]{env}{PATH_INFO}; defined $path && length $path ? $path : '/' }
 
 sub url {
     my ($self) = @_;
     my $env = $self->{env};
-    my $host = $env->{HTTP_HOST} || $env->{SERVER_NAME} || 'localhost';
+    my $scheme = $env->{'psgi.url_scheme'} || 'http';
+    my $host = $env->{HTTP_HOST};
+    unless ($host) {
+        $host = $env->{SERVER_NAME} || 'localhost';
+        my $port = $env->{SERVER_PORT};
+        $host .= ":$port" if $port && $port != ($scheme eq 'https' ? 443 : 80);
+    }
     my $query = defined $env->{QUERY_STRING} && length $env->{QUERY_STRING} ? "?$env->{QUERY_STRING}" : '';
-    return ($env->{'psgi.url_scheme'} || 'http') . "://$host" . ($env->{SCRIPT_NAME} || '') . ($env->{PATH_INFO} || '/') . $query;
+    return "$scheme://$host" . ($env->{SCRIPT_NAME} || '') . ($env->{PATH_INFO} || '/') . $query;
 }
 
 # パスの :name の部分。引数なしなら全部をハッシュリファレンスで返す
@@ -47,9 +53,16 @@ sub body {
     my $input = $self->{env}{'psgi.input'};
     my $body = '';
     if ($input) {
-        local $/;
-        my $read = <$input>;
-        $body = $read if defined $read;
+        # PSGIの入力は read で読む決まり（行単位の読み方ができるとは限らない）。
+        # CONTENT_LENGTH があればそこまで、無ければ尽きるまで読む
+        my $left = $self->{env}{CONTENT_LENGTH};
+        $left = undef unless defined $left && $left =~ /\A[0-9]+\z/;
+        while (!defined $left || $left > 0) {
+            my $got = $input->read(my $chunk, defined $left && $left < 65536 ? $left : 65536);
+            last unless $got;
+            $body .= $chunk;
+            $left -= $got if defined $left;
+        }
     }
     return $self->{body} = $body;
 }
@@ -120,7 +133,8 @@ Pono::Request - The request in a Pono handler
     my $all = $c->req->param;
 
 Returns a path parameter. Without a name, returns all of them as a hash
-reference. The part matched by C<*> has the name C<*>.
+reference. The part matched by C<*> has the name C<*>. Values are decoded as
+UTF-8.
 
 =head2 query
 

@@ -134,6 +134,73 @@ subtest 'signatures' => sub {
     is $sig->request('/nope')->status, 404;
 };
 
+subtest 'utf-8' => sub {
+    my $u = Pono->new;
+    $u->get('/p/:name' => sub { $_[0]->text('こんにちは ' . $_[0]->req->param('name')) });
+    $u->post('/echo' => sub { $_[0]->text($_[0]->req->text) });
+    is $u->request('/p/%E5%92%8C%E7%94%B0')->text, 'こんにちは 和田', 'path parameters are decoded';
+    is $u->request('/p/和田')->text, 'こんにちは 和田', 'request() takes a path with wide characters';
+    is $u->request('/echo', method => 'POST', body => '和田')->text, '和田', 'request() takes a body with wide characters';
+};
+
+subtest 'headers' => sub {
+    my $h = Pono->new;
+    $h->use(sub {
+        my ($c, $next) = @_;
+        $next->();
+        $c->header('X-After' => 'yes');
+        $c->res->[1] = [ @{ $c->res->[1] } ];    # the last value is an array reference, but not a response
+    });
+    $h->get('/' => sub { $_[0]->text('ok') });
+    $h->get('/csv' => sub { $_[0]->text('a,b', 200, { 'Content-Type' => 'text/csv' }) });
+    $h->get('/set' => sub { $_[0]->header('Content-Type' => 'text/markdown'); $_[0]->text('# hi') });
+
+    my $res = $h->request('/');
+    is $res->status, 200, 'an array returned from middleware is not taken as the response';
+    is $res->header('X-After'), 'yes', 'header() after $next adds to the response';
+
+    my @types = grep { lc $_ eq 'content-type' } @{ $h->fetch({ REQUEST_METHOD => 'GET', PATH_INFO => '/csv' })->[1] };
+    is scalar @types, 1, 'only one Content-Type';
+    is $h->request('/csv')->header('Content-Type'), 'text/csv';
+    is $h->request('/set')->header('Content-Type'), 'text/markdown';
+};
+
+subtest 'not_found from a handler' => sub {
+    my $n = Pono->new;
+    $n->not_found(sub { $_[0]->text('custom', 404) });
+    $n->get('/x' => sub { $_[0]->not_found });
+    my $res = $n->request('/x');
+    is $res->status, 404;
+    is $res->text, 'custom';
+};
+
+{
+    package OnlyRead;    # a psgi.input that has read() and nothing else
+    sub new { bless { data => $_[1] }, $_[0] }
+    sub read {
+        my $self = shift;
+        my $n = length $self->{data} < $_[1] ? length $self->{data} : $_[1];
+        $_[0] = substr $self->{data}, 0, $n, '';
+        return $n;
+    }
+}
+
+subtest 'request body is read with read()' => sub {
+    my $b = Pono->new;
+    $b->post('/' => sub { $_[0]->text('got:' . $_[0]->req->body) });
+    my $res = $b->fetch({ REQUEST_METHOD => 'POST', PATH_INFO => '/', CONTENT_LENGTH => 5, 'psgi.input' => OnlyRead->new('hello world') });
+    is $res->[2][0], 'got:hello', 'reads up to CONTENT_LENGTH';
+    $res = $b->fetch({ REQUEST_METHOD => 'POST', PATH_INFO => '/', 'psgi.input' => OnlyRead->new('hello world') });
+    is $res->[2][0], 'got:hello world', 'reads to the end without CONTENT_LENGTH';
+};
+
+subtest 'request' => sub {
+    my $r = Pono->new;
+    $r->get('/where' => sub { $_[0]->text($_[0]->req->url) });
+    is $r->request('/where?a=1')->text, 'http://localhost/where?a=1';
+    is ref $r->request('/where'), 'Pono::Response';
+};
+
 subtest 'psgi' => sub {
     my $psgi = $app->fire;
     is ref $psgi, 'CODE';

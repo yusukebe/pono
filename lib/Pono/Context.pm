@@ -7,7 +7,7 @@ my $JSON = JSON::PP->new->canonical;
 
 sub new {
     my ($class, %args) = @_;
-    return bless { env => $args{env}, req => $args{req}, status => 200, headers => [], vars => {} }, $class;
+    return bless { env => $args{env}, req => $args{req}, not_found => $args{not_found}, status => 200, headers => [], vars => {} }, $class;
 }
 
 sub req { $_[0]{req} }
@@ -20,10 +20,12 @@ sub res {
     return $self->{res};
 }
 
-# レスポンスに付けるヘッダと、既定のステータスを先に決めておく
+# レスポンスに付けるヘッダ。レスポンスを作る前に呼べば、あとで作るものに付く。
+# 作ったあと（ミドルウェアの $next->() のあと）に呼べば、できているレスポンスにも足す
 sub header {
     my ($self, $name, $value) = @_;
     push @{ $self->{headers} }, $name, $value;
+    push @{ $self->{res}[1] }, $name, $value if $self->{res};
     return $self;
 }
 
@@ -53,17 +55,17 @@ sub body {
 
 sub text {
     my ($self, $text, $status, $headers) = @_;
-    return $self->body($text, $status, ['Content-Type' => 'text/plain; charset=UTF-8', _list($headers)]);
+    return $self->body($text, $status, [$self->_type('text/plain; charset=UTF-8', $headers), _list($headers)]);
 }
 
 sub html {
     my ($self, $html, $status, $headers) = @_;
-    return $self->body($html, $status, ['Content-Type' => 'text/html; charset=UTF-8', _list($headers)]);
+    return $self->body($html, $status, [$self->_type('text/html; charset=UTF-8', $headers), _list($headers)]);
 }
 
 sub json {
     my ($self, $data, $status, $headers) = @_;
-    return $self->body($JSON->encode($data), $status, ['Content-Type' => 'application/json; charset=UTF-8', _list($headers)]);
+    return $self->body($JSON->encode($data), $status, [$self->_type('application/json; charset=UTF-8', $headers), _list($headers)]);
 }
 
 sub redirect {
@@ -71,12 +73,24 @@ sub redirect {
     return $self->body('', $status || 302, ['Location' => $location]);
 }
 
+# アプリの not_found で決めたハンドラがあれば、それを使う
 sub not_found {
     my ($self) = @_;
+    return $self->res($self->{not_found}->($self)) if $self->{not_found};
     return $self->text('404 Not Found', 404);
 }
 
 sub _list { ref $_[0] eq 'HASH' ? %{ $_[0] } : @{ $_[0] || [] } }
+
+# text / html / json が付ける Content-Type。自分で指定してあれば（$c->header でも、引数でも）そちらに任せて、重ねて付けない
+sub _type {
+    my ($self, $type, $headers) = @_;
+    my @given = (@{ $self->{headers} }, _list($headers));
+    while (my ($name) = splice @given, 0, 2) {
+        return () if lc $name eq 'content-type';
+    }
+    return ('Content-Type' => $type);
+}
 
 1;
 __END__
@@ -121,6 +135,9 @@ Returns the PSGI environment.
 Build a response with the matching C<Content-Type>. The status and extra headers
 (a hash or array reference) are optional. Strings are encoded as UTF-8.
 
+If you set a C<Content-Type> yourself, with C<header> or in the extra headers,
+it is used instead of the default one.
+
 =head2 body
 
     $c->body($bytes, 200, { 'Content-Type' => 'image/png' });
@@ -136,13 +153,16 @@ Builds a redirect. The status defaults to 302.
 
 =head2 not_found
 
-Builds a C<404 Not Found> response.
+Builds the response of the handler set with C<< $app->not_found >>, or a plain
+C<404 Not Found>.
 
 =head2 header
 
     $c->header('Cache-Control' => 'no-store');
 
-Adds a header to the response that is built later. Returns C<$c>.
+Adds a header to the response. Before the response is built, the header is kept
+for it. After it is built (in middleware, after C<< $next->() >>), the header is
+added to it. Returns C<$c>.
 
 =head2 status
 

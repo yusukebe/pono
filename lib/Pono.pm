@@ -2,12 +2,12 @@ package Pono;
 use strict;
 use warnings;
 
-our $VERSION = '0.01';
+our $VERSION = '0.02';
 
 use Router::Boom;
 use Pono::Context;
 use Pono::Request;
-use Pono::TestResponse;
+use Pono::Response;
 
 my @METHODS = qw(GET POST PUT DELETE PATCH OPTIONS HEAD);
 
@@ -118,9 +118,14 @@ sub fetch {
     # HEAD に専用のルートが無ければ GET のものを使う
     ($route, $params) = $self->_router_for('GET')->match($path) if !$route && $method eq 'HEAD';
 
+    # PATH_INFO はバイト列で届く。クエリと同じく、取り出した値は文字列（UTF-8として読んだもの）にして渡す
+    my %params = %{ $params || {} };
+    utf8::decode($_) for grep { defined } values %params;
+
     my $c = Pono::Context->new(
-        env => $env,
-        req => Pono::Request->new(env => $env, params => $params || {}),
+        env       => $env,
+        req       => Pono::Request->new(env => $env, params => \%params),
+        not_found => $self->{not_found},
     );
 
     # ミドルウェア → ルートのハンドラ の順に並べ、$next で次へ進む（玉ねぎ型）
@@ -134,7 +139,7 @@ sub fetch {
         # 最後のハンドラには $c だけを渡す。シグネチャは引数の数に厳密なので、
         # sub ($c) { ... } と書けるようにするため（途中のものは sub ($c, $next) { ... }）
         my $result = $index == @stack ? $handler->($c) : $handler->($c, $next);
-        $c->res($result) if ref $result eq 'ARRAY';
+        $c->res($result) if _is_response($result);
         return;
     };
 
@@ -143,12 +148,20 @@ sub fetch {
     unless ($ok) {
         my $error = $@;
         my $result = eval { $self->{on_error}->($error, $c) };
-        $c->res(ref $result eq 'ARRAY' ? $result : [500, ['Content-Type' => 'text/plain'], ['Internal Server Error']]);
+        $c->res(_is_response($result) ? $result : [500, ['Content-Type' => 'text/plain'], ['Internal Server Error']]);
     }
 
     my $res = $c->res || $self->{not_found}->($c);
     $res = [$res->[0], $res->[1], []] if $method eq 'HEAD';
     return $res;
+}
+
+# ハンドラの戻り値がPSGIのレスポンス（[ステータス, [ヘッダ], [本文]]）かどうか。
+# 配列リファレンスというだけでは足りない: ミドルウェアの最後の文がたまたま配列を返すことがある
+# （$c->res->[1] = [...] など）。それをレスポンスと取り違えないようにする
+sub _is_response {
+    my ($value) = @_;
+    return ref $value eq 'ARRAY' && @$value == 3 && defined $value->[0] && $value->[0] =~ /\A[1-9][0-9]{2}\z/ && ref $value->[1] eq 'ARRAY';
 }
 
 # PSGIアプリ（コードリファレンス）にする。app.psgi の最後にこれを置く。
@@ -165,7 +178,11 @@ sub fire {
 sub request {
     my ($self, $url, %opt) = @_;
     my ($path, $query) = split /\?/, $url, 2;
+    # 本物のサーバーと同じ形にそろえる: パスの %XX は戻し、本文はバイト列にする
+    utf8::encode($path) if utf8::is_utf8($path);
+    $path =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
     my $body = defined $opt{body} ? $opt{body} : '';
+    utf8::encode($body) if utf8::is_utf8($body);
     open my $input, '<', \$body or die $!;
     my %env = (
         REQUEST_METHOD    => uc($opt{method} || 'GET'),
@@ -174,7 +191,10 @@ sub request {
         QUERY_STRING      => defined $query ? $query : '',
         SERVER_NAME       => 'localhost',
         SERVER_PORT       => 80,
+        SERVER_PROTOCOL   => 'HTTP/1.1',
+        REQUEST_URI       => $url,
         CONTENT_LENGTH    => length $body,
+        'psgi.version'    => [1, 1],
         'psgi.url_scheme' => 'http',
         'psgi.input'      => $input,
         'psgi.errors'     => \*STDERR,
@@ -185,7 +205,7 @@ sub request {
         $key = "HTTP_$key" unless $key eq 'CONTENT_TYPE' || $key eq 'CONTENT_LENGTH';
         $env{$key} = $headers{$name};
     }
-    return Pono::TestResponse->new($self->fetch(\%env));
+    return Pono::Response->new($self->fetch(\%env));
 }
 
 1;
@@ -251,6 +271,8 @@ Adds a route for the HTTP method. C<$path> can contain named parameters
 (C</users/:id>) and a wildcard (C</files/*>). Their values are read with
 C<< $c->req->param('id') >> and C<< $c->req->param('*') >>.
 
+Middleware runs before the route handlers whatever the order they were added in.
+
 A request with the C<HEAD> method uses the C<GET> route when there is no
 C<HEAD> route, and the body is dropped.
 
@@ -300,7 +322,7 @@ The ones before it are called with C<($c, $next)>, like middleware.
         my ($c, $next) = @_;
         my $start = time;
         $next->();
-        $c->res->[1] = [ @{ $c->res->[1] }, 'X-Time' => time - $start ];
+        $c->header('X-Time' => time - $start);
     });
 
     $app->use('/api/*' => sub {
@@ -311,8 +333,9 @@ The ones before it are called with C<($c, $next)>, like middleware.
 
 Adds middleware, for every path or for the paths that match. Middleware runs in
 the order it was added, around the route handler. Call C<< $next->() >> to run
-the rest. Code after C<< $next->() >> runs on the way back, and can read or
-replace the response with C<< $c->res >>.
+the rest. Code after C<< $next->() >> runs on the way back. There,
+C<< $c->header >> adds a header to the response, and C<< $c->res >> reads or
+replaces it.
 
 When middleware returns a response without calling C<$next>, the route handler
 does not run.
@@ -373,11 +396,11 @@ Takes a PSGI environment and returns a PSGI response.
     );
 
 Sends a request to the application without a server and returns a
-L<Pono::TestResponse>.
+L<Pono::Response>.
 
 =head1 SEE ALSO
 
-L<Pono::Context>, L<Pono::Request>, L<Pono::TestResponse>
+L<Pono::Context>, L<Pono::Request>, L<Pono::Response>
 
 L<Router::Boom>, L<PSGI>, L<Plack>
 

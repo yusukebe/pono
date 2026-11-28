@@ -16,16 +16,5 @@ WriteMakefile(
     TEST_REQUIRES => {
         'Test::More' => '0.98',
     },
-    META_MERGE => {
-        'meta-spec' => { version => 2 },
-        resources   => {
-            repository => {
-                type => 'git',
-                url  => 'https://github.com/yusukebe/pono.git',
-                web  => 'https://github.com/yusukebe/pono',
-            },
-            bugtracker => { web => 'https://github.com/yusukebe/pono/issues' },
-        },
-    },
     test => { TESTS => 't/*.t' },
 );

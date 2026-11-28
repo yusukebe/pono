@@ -1,4 +1,4 @@
-package Pono::TestResponse;
+package Pono::Response;
 use strict;
 use warnings;
 use JSON::PP ();
@@ -38,7 +38,7 @@ __END__
 
 =head1 NAME
 
-Pono::TestResponse - The response returned by Pono's request method
+Pono::Response - The response returned by Pono's request method
 
 =head1 SYNOPSIS
 
